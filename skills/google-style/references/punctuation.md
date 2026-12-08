@@ -43,9 +43,8 @@ Avoid semicolons where you can. Use one only to:
 
 - Use an em dash to mark a break in the flow of a sentence, with no spaces around it. Write
   it as `&mdash;` in HTML.
-- Use at most one em dash per paragraph. Your always-on rules cap the frequency; this section
-  governs the form. Where a second break needs marking, rewrite with a period, a colon, or a
-  comma.
+- In technical documentation, use at most one em dash per paragraph. To mark
+  a second break, rewrite with a period, a colon, or a comma.
 - Never reach for an em dash as the default connector. Try a period first, then a colon when
   the second clause explains the first, then a comma. Choose the em dash only when the break is
   genuinely abrupt.

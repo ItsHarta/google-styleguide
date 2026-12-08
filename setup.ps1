@@ -13,8 +13,8 @@ Each rules file owns its own marker pair, so both blocks coexist in one target
 file. Claude Code carries them in the output style rather than in
 ~\.claude\CLAUDE.md, so the text loads once per turn instead of twice; that
 makes the output style load-bearing, so this script pins outputStyle globally
-and strips any stale block from CLAUDE.md. Codex and AGY have no output-style
-mechanism, so ~\.agents\AGENTS.md carries both blocks.
+and strips any stale block from CLAUDE.md. Codex uses AGENTS.md in its own
+home directory. The shared ~\.agents\AGENTS.md serves Antigravity.
 
 The output style is assembled into the gitignored build\, leaving the tracked
 template clean so a run never dirties the working tree.
@@ -66,6 +66,12 @@ $Style = Join-Parts $Build, 'google-style.md'
 # Must equal the frontmatter name: field in $StyleTemplate.
 $StyleName = 'google-style'
 
+$CodexDir = if ([string]::IsNullOrWhiteSpace($env:CODEX_HOME)) {
+    Join-Parts $HomeDir, '.codex'
+} else {
+    $env:CODEX_HOME
+}
+$CodexAgents = Join-Parts $CodexDir, 'AGENTS.md'
 $AgentsFile = Join-Parts $HomeDir, '.agents', 'AGENTS.md'
 $ClaudeSettings = Join-Parts $HomeDir, '.claude', 'settings.json'
 $ClaudeMd = Join-Parts $HomeDir, '.claude', 'CLAUDE.md'
@@ -267,22 +273,27 @@ function Sync-Block {
     $block = "$begin`n" + (Read-TextFile $RulesFile).TrimEnd() + "`n$end`n"
 
     $text = if (Test-Path -LiteralPath $Target -PathType Leaf) {
-        Read-TextFile $Target
+        [System.IO.File]::ReadAllText($Target)
     } else {
         ''
     }
     $pattern = '(?s)<!-- BEGIN ' + [regex]::Escape($Marker) + ':.*?-->.*?' +
-        [regex]::Escape($end) + '\n?'
+        [regex]::Escape($end) + '(?:\r?\n)?'
     if ([regex]::IsMatch($text, $pattern)) {
         $new = [regex]::Replace($text, $pattern, { $block })
         $action = 'updated'
     } else {
-        $prefix = if ($text.Trim()) { $text.TrimEnd() + "`n`n" } else { '' }
-        $new = $prefix + $block
+        $separator = ''
+        if ($text -and $text -notmatch '(?:\r?\n){2}\z') {
+            $separator = if ($text.EndsWith("`n")) { "`n" } else { "`n`n" }
+        }
+        $new = $text + $separator + $block
         $action = 'appended'
     }
     if ($new -ne $text) {
-        Write-TextFile $Target $new
+        # Preserve line endings in handwritten instructions.
+        New-ParentDir $Target
+        [System.IO.File]::WriteAllText($Target, $new)
     }
     Write-Host "  [OK] $action $Marker block in $Target"
 }
@@ -507,42 +518,34 @@ function Install-ClaudeCode {
 }
 
 #######################################
-# Wires the OpenAI Codex CLI: model_instructions_file plus two copied skills.
-# The path is written as a TOML literal string, because a Windows path in a
-# basic string would read every backslash as an escape.
+# Adds managed rules to Codex's global guidance without changing model
+# configuration or a user's override.
 #######################################
 function Install-Codex {
-    $config = Join-Parts $HomeDir, '.codex', 'config.toml'
-    $entry = "model_instructions_file = '$AgentsFile'"
-    $text = if (Test-Path -LiteralPath $config -PathType Leaf) {
-        Read-TextFile $config
-    } else {
-        ''
+    try {
+        $item = Get-Item -LiteralPath $CodexAgents -Force
+    } catch [System.Management.Automation.ItemNotFoundException] {
+        $item = $null
     }
-    if ($text -match '(?m)^model_instructions_file') {
-        # An instance, not [regex]::Replace: the static overload takes no
-        # count, so a 4th argument would bind to RegexOptions instead.
-        $re = New-Object regex '(?m)^model_instructions_file\s*=.*$'
-        $new = $re.Replace($text, { $entry }, 1)
-        if ($new -ne $text) {
-            Write-TextFile $config $new
-        }
-        Write-Host ("  [OK] model_instructions_file in $config points at " +
-            $AgentsFile)
-    } else {
-        $prefix = if ($text -and -not $text.EndsWith("`n")) { "`n" } else { '' }
-        Write-TextFile $config ($text + $prefix + $entry + "`n")
-        Write-Host "  [OK] added model_instructions_file to $config"
+    $reparse = [System.IO.FileAttributes]::ReparsePoint
+    if ($null -ne $item -and
+        ($item.PSIsContainer -or ($item.Attributes -band $reparse))) {
+        throw "$CodexAgents must be a regular file, not a link."
     }
-    Copy-SkillDir $Skill (Join-Parts $HomeDir, '.codex', 'skills',
-        'google-style')
-    Copy-SkillDir $CodeSkill (Join-Parts $HomeDir, '.codex', 'skills',
-        'google-code')
+
+    $override = Join-Parts $CodexDir, 'AGENTS.override.md'
+    if ((Test-Path -LiteralPath $override -PathType Leaf) -and
+        (Get-Item -LiteralPath $override -Force).Length -gt 0) {
+        Write-Host "  [WARN] $override takes precedence over $CodexAgents."
+    }
+    Sync-Block $Rules google-style $CodexAgents
+    Sync-Block $CodeRules google-code $CodexAgents
+    Copy-SkillDir $Skill (Join-Parts $CodexDir, 'skills', 'google-style')
+    Copy-SkillDir $CodeSkill (Join-Parts $CodexDir, 'skills', 'google-code')
 }
 
 #######################################
-# Wires the universal ~\.agents folder, read by Codex and AGY. Neither has an
-# output style, so AGENTS.md stays the always-on carrier for both blocks.
+# Installs the shared Antigravity guidance and user-level skills.
 #######################################
 function Install-AgentsDir {
     Sync-Block $Rules google-style $AgentsFile
@@ -569,7 +572,7 @@ function Test-Skill {
         $roots += Join-Parts $HomeDir, '.claude', 'skills'
     }
     if ($script:WiredCodex) {
-        $roots += Join-Parts $HomeDir, '.codex', 'skills'
+        $roots += Join-Parts $CodexDir, 'skills'
     }
     if ($script:WiredAgents) {
         $roots += Join-Parts $HomeDir, '.agents', 'skills'
@@ -621,6 +624,9 @@ function Test-Skill {
 #######################################
 function Test-Carrier {
     $files = @($Style)
+    if ($script:WiredCodex) {
+        $files += $CodexAgents
+    }
     if ($script:WiredAgents) {
         $files += $AgentsFile
     }
@@ -734,13 +740,13 @@ function Invoke-Main {
         Write-Host '  [SKIP] Codex CLI not detected: no codex on PATH.'
     }
 
-    # Codex reads ~\.agents\AGENTS.md; AGY ships either agy or antigravity.
+    # Install shared skills for Codex and instructions for Antigravity.
     $agentsReader = Test-CliInstalled agy, antigravity, gemini
     if ($All -or $script:WiredCodex -or $agentsReader) {
         Install-AgentsDir
         $script:WiredAgents = $true
     } else {
-        Write-Host ('  [SKIP] No ~\.agents reader detected: no codex, agy, ' +
+        Write-Host ('  [SKIP] No shared setup needed: no codex, agy, ' +
             'antigravity, or gemini on PATH.')
     }
 

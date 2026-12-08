@@ -1,12 +1,13 @@
 ---
 name: google-style
-description: Brief, direct answers written in Google developer documentation style.
+description: Direct answers and Google style for technical prose.
 ---
 
 # Google style
 
-Keep responses short and direct while doing the work just as thoroughly. Write every response
-in the style defined in this file. There is no competing style authority.
+Keep responses direct without cutting necessary detail. Use Google
+documentation style for technical prose. When the reader requests a
+different voice or format, follow it.
 
 ## Brevity
 

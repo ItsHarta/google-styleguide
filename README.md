@@ -6,13 +6,13 @@ guides](https://google.github.io/styleguide/) for Claude Code, the OpenAI
 Codex CLI, and Google Antigravity.
 
 `setup.sh` installs two sets of rules, one for writing and one for code, into
-every supported CLI on your machine. Each CLI gets an always-on block and two
-skills you can call on demand. All of them are symlinks back to this checkout,
-so you edit one file, re-run the script, and every CLI is up to date.
+every supported command-line interface (CLI) on your machine. Each CLI gets
+managed instruction blocks and two skills you can call on demand. Edit the
+sources in this checkout, then rerun the installer to refresh the blocks.
 
 On Windows, run `setup.ps1` instead. It sets up the same CLIs the same way, in
 PowerShell, with one difference described in [Windows](#windows): it copies
-files instead of linking them.
+files where the other installer creates links.
 
 ## Requirements
 
@@ -21,7 +21,7 @@ To clone the repo, you need `git`.
 ### Linux and macOS
 
 To run `setup.sh`, you need `bash` and these commands on your PATH: `python3`,
-`grep`, `ln`, `rm`, `mkdir`, `cp`, `touch`, and `date`.
+`grep`, `ln`, `rm`, `mkdir`, `cp`, and `date`.
 
 Everything except `python3` comes with a standard Linux or macOS install.
 `setup.sh` checks for all of them before it writes anything, and stops with a
@@ -57,8 +57,7 @@ You can clone it anywhere. `setup.sh` works out every path from where it sits,
 and you can run it as many times as you like, so re-run it after you edit any
 source file.
 
-Don't move the checkout afterward: everything it installs is a symlink back
-into it.
+If you move the checkout, rerun the installer to refresh the symlinks.
 
 ### Windows
 
@@ -98,7 +97,7 @@ each CLI's own command on your PATH. `setup.ps1` also accepts the `.exe`,
 | --- | --- |
 | Claude Code | `claude` |
 | Codex CLI | `codex` |
-| `~/.agents/` readers | `agy`, `antigravity`, `gemini`, or Codex |
+| Shared `~/.agents/` setup | `agy`, `antigravity`, `gemini`, or `codex` |
 
 The scripts don't check config directories. Both scripts create several of
 them, so a directory check would report a CLI as installed from the second run
@@ -122,14 +121,32 @@ Windows:
   removes any old managed block from `~/.claude/CLAUDE.md`, and links both
   skills. The output style is the only place Claude Code loads the rules from,
   so the text reaches a turn once instead of twice.
-- **Codex CLI:** points `model_instructions_file` at `~/.agents/AGENTS.md` and
-  links both skills.
-- **`~/.agents/`:** writes both rules blocks into `AGENTS.md`, links
-  `GEMINI.md` to it, and links both skills. Codex and Antigravity have no
-  output style, so this file is how they load the rules on every turn.
+- **Codex CLI:** updates both managed blocks in `AGENTS.md` in your Codex
+  home and keeps your handwritten instructions. The Codex home defaults to
+  `~/.codex` unless you set `CODEX_HOME`. The installer links both skills and
+  leaves `config.toml` unchanged.
+- **Shared `~/.agents/` setup:** writes both blocks into
+  `~/.agents/AGENTS.md` for Antigravity, links `GEMINI.md` to it, and links
+  both skills for user-level discovery.
 
-`setup.ps1` sets up the same three targets under `%USERPROFILE%`, copying each
-file and skill directory where `setup.sh` links it.
+`setup.ps1` uses the same destinations, copying files where `setup.sh`
+creates links.
+
+### Upgrade from the legacy Codex setup
+
+1. Run the installer and verify that your Codex home contains an `AGENTS.md`
+   file with both managed blocks.
+2. If the older installer added `model_instructions_file` to your Codex
+   `config.toml` and the entry still points to `~/.agents/AGENTS.md`, remove
+   that entry. Leave any custom setting in place. The old setting replaces
+   Codex's built-in instructions.
+3. Copy any handwritten Codex preferences you want to keep from the shared
+   file into your Codex home `AGENTS.md`, outside the managed blocks.
+4. Start a new Codex session. If the installer warns about a nonempty
+   `AGENTS.override.md`, review it: Codex reads it instead of `AGENTS.md`.
+
+For details, see [Codex global instruction
+discovery](https://learn.chatgpt.com/docs/agent-configuration/agents-md).
 
 ### Check the install
 
@@ -193,8 +210,7 @@ That CLI isn't installed, or your shell can't see it. Check with
 `type -P <command>`. To set it up anyway, pass `--all`.
 
 **Broken symlinks after you move the checkout**
-Everything installed points back into the checkout by full path. Re-run
-`setup.sh` from the new location.
+Rerun `setup.sh` from the new location to refresh the links.
 
 **Windows: `... cannot be loaded because running scripts is disabled`**
 Your execution policy blocks local scripts. Run

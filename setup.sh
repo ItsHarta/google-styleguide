@@ -8,8 +8,8 @@
 # target file. Claude Code carries them in the output style rather than in
 # ~/.claude/CLAUDE.md, so the text loads once per turn instead of twice; that
 # makes the output style load-bearing, so this script pins outputStyle globally
-# and strips any stale block from CLAUDE.md. Codex and AGY have no output-style
-# mechanism, so ~/.agents/AGENTS.md carries both blocks.
+# and strips any stale block from CLAUDE.md. Codex uses AGENTS.md in its own
+# home directory. The shared ~/.agents/AGENTS.md serves Antigravity.
 #
 # The output style is assembled into the gitignored build/, leaving the tracked
 # template clean so a run never dirties the working tree.
@@ -32,6 +32,8 @@ readonly CODE_RULES="${SRC}/rules/google-code-rules.md"
 readonly CODE_SKILL="${SRC}/skills/google-code"
 readonly STYLE_TEMPLATE="${SRC}/output-styles/google-style.md"
 readonly STYLE="${BUILD}/google-style.md"
+readonly CODEX_DIR="${CODEX_HOME:-${HOME}/.codex}"
+readonly CODEX_AGENTS="${CODEX_DIR}/AGENTS.md"
 # Must equal the frontmatter name: field in ${STYLE_TEMPLATE}.
 readonly STYLE_NAME="google-style"
 
@@ -69,7 +71,7 @@ EOF
 #######################################
 check_deps() {
   local cmd
-  for cmd in python3 grep ln rm mkdir cp touch date; do
+  for cmd in python3 grep ln rm mkdir cp date; do
     if ! command -v "${cmd}" > /dev/null 2>&1; then
       err "missing required command: ${cmd}"
       return 1
@@ -175,16 +177,22 @@ end = f"<!-- END {marker} -->"
 block = f"{begin}\n{rules.read_text().rstrip()}\n{end}\n"
 
 target.parent.mkdir(parents=True, exist_ok=True)
-text = target.read_text() if target.exists() else ""
+text = ""
+if target.exists():
+    with target.open("r", encoding="utf-8", newline="") as stream:
+        text = stream.read()
 pat = re.compile(r"<!-- BEGIN " + re.escape(marker) + r":.*?-->.*?"
-                 + re.escape(end) + r"\n?", re.S)
+                 + re.escape(end) + r"(?:\r?\n)?", re.S)
 if pat.search(text):
     new, action = pat.sub(lambda _: block, text), "updated"
 else:
-    new = (text.rstrip() + "\n\n" if text.strip() else "") + block
-    action = "appended"
+    separator = ""
+    if text and not re.search(r"(?:\r?\n){2}\Z", text):
+        separator = "\n" if text.endswith("\n") else "\n\n"
+    new, action = text + separator + block, "appended"
 if new != text:
-    target.write_text(new)
+    with target.open("w", encoding="utf-8", newline="") as stream:
+        stream.write(new)
 print(f"  [OK] {action} {marker} block in {target}")
 PY
 }
@@ -347,39 +355,28 @@ setup_claude_code() {
 }
 
 #######################################
-# Wires the OpenAI Codex CLI: model_instructions_file plus two linked skills.
+# Adds managed rules to Codex's global guidance without changing model
+# configuration or a user's override.
 #######################################
 setup_codex() {
-  local codex_cfg="${HOME}/.codex/config.toml"
-  mkdir -p "${HOME}/.codex/skills"
-  touch "${codex_cfg}"
-  if grep -q '^model_instructions_file' "${codex_cfg}"; then
-    python3 - "${codex_cfg}" "${HOME}/.agents/AGENTS.md" <<'PY'
-import pathlib
-import re
-import sys
-
-cfg, path = pathlib.Path(sys.argv[1]), sys.argv[2]
-text = cfg.read_text()
-new = re.sub(r'^model_instructions_file\s*=.*$',
-             f'model_instructions_file = "{path}"', text, count=1, flags=re.M)
-if new != text:
-    cfg.write_text(new)
-PY
-    echo "  [OK] model_instructions_file in ${codex_cfg} points at" \
-        "${HOME}/.agents/AGENTS.md"
-  else
-    echo "model_instructions_file = \"${HOME}/.agents/AGENTS.md\"" \
-        >> "${codex_cfg}"
-    echo "  [OK] added model_instructions_file to ${codex_cfg}"
+  local override="${CODEX_DIR}/AGENTS.override.md"
+  if [[ -L "${CODEX_AGENTS}" ||
+      ( -e "${CODEX_AGENTS}" && ! -f "${CODEX_AGENTS}" ) ]]; then
+    err "${CODEX_AGENTS} must be a regular file, not a link."
+    return 1
   fi
-  link_dir "${SKILL}" "${HOME}/.codex/skills/google-style"
-  link_dir "${CODE_SKILL}" "${HOME}/.codex/skills/google-code"
+  if [[ -f "${override}" && -s "${override}" ]]; then
+    echo "  [WARN] ${override} takes precedence over ${CODEX_AGENTS}."
+  fi
+  sync_block "${RULES}" google-style "${CODEX_AGENTS}"
+  sync_block "${CODE_RULES}" google-code "${CODEX_AGENTS}"
+  mkdir -p "${CODEX_DIR}/skills"
+  link_dir "${SKILL}" "${CODEX_DIR}/skills/google-style"
+  link_dir "${CODE_SKILL}" "${CODEX_DIR}/skills/google-code"
 }
 
 #######################################
-# Wires the universal ~/.agents folder, read by Codex and AGY. Neither has an
-# output style, so AGENTS.md stays the always-on carrier for both blocks.
+# Installs the shared Antigravity guidance and user-level skills.
 #######################################
 setup_agents_dir() {
   mkdir -p "${HOME}/.agents/skills" "${HOME}/.agents/rules"
@@ -400,7 +397,7 @@ verify_skills() {
   local fail=0
   local roots=()
   if (( wired_claude )); then roots+=("${HOME}/.claude/skills"); fi
-  if (( wired_codex )); then roots+=("${HOME}/.codex/skills"); fi
+  if (( wired_codex )); then roots+=("${CODEX_DIR}/skills"); fi
   if (( wired_agents )); then roots+=("${HOME}/.agents/skills"); fi
   if (( ${#roots[@]} == 0 )); then
     echo "  [PASS] no skills installed this run"
@@ -431,6 +428,7 @@ verify_skills() {
 verify_carriers() {
   local fail=0
   local files=("${STYLE}")
+  if (( wired_codex )); then files+=("${CODEX_AGENTS}"); fi
   if (( wired_agents )); then files+=("${HOME}/.agents/AGENTS.md"); fi
   local file marker count
   for file in "${files[@]}"; do
@@ -528,13 +526,13 @@ main() {
     echo "  [SKIP] Codex CLI not detected: no codex on PATH."
   fi
 
-  # Codex reads ~/.agents/AGENTS.md; AGY ships either agy or antigravity.
+  # Install shared skills for Codex and instructions for Antigravity.
   if (( force_all || wired_codex )) \
       || cli_installed agy antigravity gemini; then
     setup_agents_dir
     wired_agents=1
   else
-    echo "  [SKIP] No ~/.agents reader detected: no codex, agy, antigravity," \
+    echo "  [SKIP] No shared setup needed: no codex, agy, antigravity," \
         "or gemini on PATH."
   fi
 

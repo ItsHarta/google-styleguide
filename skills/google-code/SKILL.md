@@ -5,13 +5,13 @@ description: Apply the Google style guides when writing or reviewing source code
 
 # Google style guides for source code
 
-Condensed from `https://google.github.io/styleguide/` and
-`https://google.github.io/eng-practices/`. Your always-on instructions carry the rules that apply
-to every language; this skill carries the depth. Those instructions live in `~/.claude/CLAUDE.md`
-for Claude Code, and in `~/.agents/AGENTS.md` for Codex and Antigravity.
+Use the [Google style guides][google-code] and
+[Google engineering practices][google-review] for language and review guidance.
+For substantial technical prose or a specific editorial question, use
+`google-style`. For routine code comments, use the global writing defaults.
 
-For prose — documentation, READMEs, runbooks, release notes, and the wording inside comments —
-use the `google-style` skill instead. This skill covers the code itself.
+[google-code]: https://google.github.io/styleguide/
+[google-review]: https://google.github.io/eng-practices/
 
 ## Where to look
 
@@ -32,11 +32,8 @@ Open the one file that matches your question. Don't read them all.
 
 **Formatting**
 
-- Run the canonical formatter and take its output. `gofmt` is normative for Go — the guide says
-  all Go source must match it. Python and TypeScript have no formatter named in their guides, so
-  use whatever your project runs and follow the guide's own rules.
-- Wrap at 80 columns everywhere except Go, which sets no column limit.
-- Indent four spaces in Python, two in Shell, TypeScript, HTML, and CSS, and tabs in Go.
+- Run the project's formatter and accept its output. Where the project
+  doesn't specify formatting, use the language reference.
 
 **Naming**
 
@@ -94,5 +91,5 @@ Your always-on instructions set the order: epistemic rules, data handling, and r
 this guide, and your security defaults beat it too. A style guide never justifies weak crypto, an
 unhandled error, a suppressed exception, or a hardcoded secret.
 
-Where a repository's existing convention conflicts with a Google guide, match the repository and
-say so in your response. Consistency within a file outranks consistency with this skill.
+Follow the repository's formatter and conventions. When the repository has
+no convention, use the applicable Google guide.
